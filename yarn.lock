@@ -1552,6 +1552,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/is-number@npm:^7":
+  version: 7.0.5
+  resolution: "@types/is-number@npm:7.0.5"
+  checksum: 10/6286c8eaec7655feb534f1d2e23f06d6709302848bc57e3384f298bb377c4a159d212fe6068c1df2f3ed8ae94849aa92087863af63bd0c27b5277e32aab52cc0
+  languageName: node
+  linkType: hard
+
 "@types/jquery@npm:^4.0.1":
   version: 4.0.1
   resolution: "@types/jquery@npm:4.0.1"
@@ -3665,6 +3672,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"is-number@npm:7.0.0":
+  version: 7.0.0
+  resolution: "is-number@npm:7.0.0"
+  checksum: 10/6a6c3383f68afa1e05b286af866017c78f1226d43ac8cb064e115ff9ed85eb33f5c4f7216c96a71e4dfea289ef52c5da3aef5bbfade8ffe47a0465d70c0c8e86
+  languageName: node
+  linkType: hard
+
 "is-regex@npm:^1.2.1":
   version: 1.2.1
   resolution: "is-regex@npm:1.2.1"
@@ -4156,6 +4170,7 @@ __metadata:
     "@rails/ujs": "npm:^7.1.600"
     "@types/bootstrap": "npm:^5.2.11"
     "@types/i18n-js": "npm:^4.0.1"
+    "@types/is-number": "npm:^7"
     "@types/jquery": "npm:^4.0.1"
     "@types/lodash": "npm:^4.17.27"
     "@types/node": "npm:~24.13"
@@ -4177,6 +4192,7 @@ __metadata:
     f3d: "npm:^4.0.1"
     husky: "npm:^9.1.7"
     i18n-js: "npm:^4.5.4"
+    is-number: "npm:7.0.0"
     masonry-layout: "npm:^4.2.2"
     neostandard: "npm:^0.13.0"
     postcss: "npm:^8.5.33"
