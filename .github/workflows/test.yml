@@ -56,7 +56,7 @@ jobs:
       redis:
         image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
         options: >-
-          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+          --health-cmd "redis-cli -h 127.0.0.1 -p 6379 ping && { [ -f /tmp/cigen-durability-off ] || { redis-cli -h 127.0.0.1 -p 6379 config set save '' | grep -qx OK && redis-cli -h 127.0.0.1 -p 6379 config set appendonly no | grep -qx OK && touch /tmp/cigen-durability-off; }; }" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 6379:6379
   test_postgres:
@@ -109,13 +109,13 @@ jobs:
           POSTGRES_PASSWORD: manyfold
           POSTGRES_DB: manyfold
         options: >-
-          --health-cmd "pg_isready -d postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:5432/$POSTGRES_DB" --health-interval 10s --health-timeout 5s --health-retries 5
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 && { [ -f /tmp/cigen-durability-off ] || { PGPASSWORD=$POSTGRES_PASSWORD psql -q -v ON_ERROR_STOP=1 -U manyfold -d postgres -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()' >/dev/null && touch /tmp/cigen-durability-off; }; }" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 5432:5432
       redis:
         image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
         options: >-
-          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+          --health-cmd "redis-cli -h 127.0.0.1 -p 6379 ping && { [ -f /tmp/cigen-durability-off ] || { redis-cli -h 127.0.0.1 -p 6379 config set save '' | grep -qx OK && redis-cli -h 127.0.0.1 -p 6379 config set appendonly no | grep -qx OK && touch /tmp/cigen-durability-off; }; }" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 6379:6379
   test_mariadb:
@@ -169,12 +169,12 @@ jobs:
           MARIADB_DATABASE: manyfold
           MARIADB_ROOT_PASSWORD: verysecret
         options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 10s --health-timeout 5s --health-retries 5
+          --health-cmd "{ mariadb-admin ping -h 127.0.0.1 -P 3306 --silent || mysqladmin ping -h 127.0.0.1 -P 3306 --silent; } && { [ -f /tmp/cigen-durability-off ] || { client=$(command -v mariadb || command -v mysql) && MYSQL_PWD=${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD} $client -uroot -e 'SET GLOBAL innodb_flush_log_at_trx_commit = 0, GLOBAL sync_binlog = 0' && touch /tmp/cigen-durability-off; }; }" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 3306:3306
       redis:
         image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
         options: >-
-          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+          --health-cmd "redis-cli -h 127.0.0.1 -p 6379 ping && { [ -f /tmp/cigen-durability-off ] || { redis-cli -h 127.0.0.1 -p 6379 config set save '' | grep -qx OK && redis-cli -h 127.0.0.1 -p 6379 config set appendonly no | grep -qx OK && touch /tmp/cigen-durability-off; }; }" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 6379:6379
