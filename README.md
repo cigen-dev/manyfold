@@ -184,3 +184,5 @@ This project is also funded by you! Make a donation to support long-term develop
 Down the bottom because they're cool, but not important, here are some stats!
 
 [![Star History Chart](https://api.star-history.com/svg?repos=manyfold3d/manyfold&type=Date)](https://star-history.com/#manyfold3d/manyfold&Date)
+
+<!-- benchmark: no dependency change -->
