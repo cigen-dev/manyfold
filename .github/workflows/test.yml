@@ -5,6 +5,10 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
+
+concurrency:
+  group: bench-${{ github.run_id }}
 
 jobs:
   test:
@@ -16,25 +20,45 @@ jobs:
     env:
       RAILS_ENV: test
       DATABASE_URL: sqlite3:/tmp/test.db
-      CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/test
-      - name: Upload Coverage
-        if: ${{ env.CODACY_PROJECT_TOKEN != '' }}
-        run: bash <(curl -Ls https://coverage.codacy.com/get.sh) report -r coverage/coverage.xml
+      - name: Install system requirements
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libassimp-dev f3d imagemagick
+      - name: Set up Ruby and install gems
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: Enable Corepack
+        run: corepack enable
+        shell: bash
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: yarn
+      - name: Install yarn packages
+        run: yarn install
+        shell: bash
+      - name: Print service durability settings
+        shell: bash
+        run: |
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET save || true
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET appendonly || true
+      - name: Set up database with prepare command so we catch any migration explosions
+        run: bundle exec rails db:prepare:with_data
+        shell: bash
+      - name: Run tests
+        run: bundle exec rspec --fail-fast
+        shell: bash
     services:
       redis:
-        image: redis
+        image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
         options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 6379:6379
-
   test_postgres:
     name: PostgreSQL
     if: github.triggering_actor != 'allcontributors[bot]'
@@ -46,32 +70,54 @@ jobs:
       DATABASE_URL: postgresql://manyfold:manyfold@localhost:5432/manyfold
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/test
+      - name: Install system requirements
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libassimp-dev f3d imagemagick
+      - name: Set up Ruby and install gems
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: Enable Corepack
+        run: corepack enable
+        shell: bash
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: yarn
+      - name: Install yarn packages
+        run: yarn install
+        shell: bash
+      - name: Print service durability settings
+        shell: bash
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U manyfold -d manyfold -c 'SHOW fsync' -c 'SHOW synchronous_commit' -c 'SHOW full_page_writes' || true
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET save || true
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET appendonly || true
+      - name: Set up database with prepare command so we catch any migration explosions
+        run: bundle exec rails db:prepare:with_data
+        shell: bash
+      - name: Run tests
+        run: bundle exec rspec --fail-fast
+        shell: bash
     services:
       postgres:
-        image: postgres
+        image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
         env:
           POSTGRES_USER: manyfold
           POSTGRES_PASSWORD: manyfold
           POSTGRES_DB: manyfold
         options: >-
-          --health-cmd "pg_isready -d postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:5432/$POSTGRES_DB"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd "pg_isready -d postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:5432/$POSTGRES_DB" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 5432:5432
       redis:
-        image: redis
+        image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
         options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 6379:6379
-
   test_mariadb:
     name: MariaDB
     if: github.triggering_actor != 'allcontributors[bot]'
@@ -83,29 +129,52 @@ jobs:
       DATABASE_URL: mysql2://manyfold:manyfold@127.0.0.1:3306/manyfold
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/test
+      - name: Install system requirements
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libassimp-dev f3d imagemagick
+      - name: Set up Ruby and install gems
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - name: Enable Corepack
+        run: corepack enable
+        shell: bash
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".node-version"
+          cache: yarn
+      - name: Install yarn packages
+        run: yarn install
+        shell: bash
+      - name: Print service durability settings
+        shell: bash
+        run: |
+          docker exec -e MYSQL_PWD=verysecret ${{ job.services.mariadb.id }} mariadb -uroot -e 'SELECT @@innodb_flush_log_at_trx_commit, @@sync_binlog, @@log_bin, @@innodb_doublewrite' || true
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET save || true
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET appendonly || true
+      - name: Set up database with prepare command so we catch any migration explosions
+        run: bundle exec rails db:prepare:with_data
+        shell: bash
+      - name: Run tests
+        run: bundle exec rspec --fail-fast
+        shell: bash
     services:
       mariadb:
-        image: mariadb
+        image: mariadb:13.1.2@sha256:396c449ce655b679f6abca2ecbcf7c2dfe1df233b3f22d83f2db17d5fcd1006c
         env:
           MARIADB_USER: manyfold
           MARIADB_PASSWORD: manyfold
           MARIADB_DATABASE: manyfold
           MARIADB_ROOT_PASSWORD: verysecret
         options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 3306:3306
       redis:
-        image: redis
+        image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
         options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
         ports:
           - 6379:6379
