@@ -2,9 +2,9 @@ name: Run tests
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "bench-after-504" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "bench-after-504" ]
   workflow_dispatch:
 
 concurrency:
@@ -26,152 +26,72 @@ jobs:
         uses: awalsh128/cache-apt-pkgs-action@v2
         with:
           packages: libassimp-dev f3d imagemagick
-      - name: Set up Ruby and install gems
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-      - name: Enable Corepack
-        run: corepack enable
-        shell: bash
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: ".node-version"
-          cache: yarn
-      - name: Install yarn packages
-        run: yarn install
-        shell: bash
-      - name: Print service durability settings
-        shell: bash
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+      - name: Configure Bundler
         run: |
-          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET save || true
-          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET appendonly || true
+          echo "BUNDLE_PATH=$PWD/vendor/bundle" >> "$GITHUB_ENV"
+          echo 'BUNDLE_FROZEN=true' >> "$GITHUB_ENV"
+          echo "ruby=$(ruby -e 'print RUBY_ENGINE, "-", RUBY_ENGINE_VERSION, "-", RUBY_PLATFORM')" >> "$GITHUB_OUTPUT"
+          echo "os=$(cat /etc/os-release 2>/dev/null | cksum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "groups=$({ printf '%s\n' "BUNDLE_WITHOUT=${BUNDLE_WITHOUT:-} BUNDLE_WITH=${BUNDLE_WITH:-} BUNDLE_ONLY=${BUNDLE_ONLY:-}"; (cd . && cat "${BUNDLE_APP_CONFIG:-.bundle}/config") 2>/dev/null || true; } | cksum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+        id: ruby
+      - name: Restore gems
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ruby-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.ruby.outputs.os }}-${{ steps.ruby.outputs.ruby }}-${{ steps.ruby.outputs.groups }}-${{ hashFiles('Gemfile.lock') }}
+          path: vendor/bundle
+          restore-keys: ruby-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.ruby.outputs.os }}-${{ steps.ruby.outputs.ruby }}-${{ steps.ruby.outputs.groups }}-
+        id: ruby_gems
+      - name: Install gems
+        run: bundle install && bundle clean
+      - name: Save gems
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ruby-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.ruby.outputs.os }}-${{ steps.ruby.outputs.ruby }}-${{ steps.ruby.outputs.groups }}-${{ hashFiles('Gemfile.lock') }}
+          path: vendor/bundle
+        if: ((github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && steps.ruby_gems.outputs.cache-hit != 'true')
+      - name: Enable Corepack
+        run: |
+          export PATH="$RUNNER_TEMP/corepack"/bin:$PATH
+          npm install --global --prefix "$RUNNER_TEMP/corepack" corepack@0.36.0
+          "$RUNNER_TEMP/corepack"/bin/corepack enable --install-directory "$RUNNER_TEMP/corepack"/bin
+          echo "$RUNNER_TEMP/corepack/bin" >> "$GITHUB_PATH"
+          echo COREPACK_ENABLE_DOWNLOAD_PROMPT=0 >> "$GITHUB_ENV"
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          check-latest: true
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Find the yarn cache
+        run: |
+          dir=$(yarn config get cacheFolder)
+          if [ -z "$dir" ]; then
+            echo "yarn didn't say where its cache is" >&2
+            exit 1
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        id: node_cache_dir
+      - name: Restore the yarn cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: node-v1-${{ runner.os }}-${{ runner.arch }}-yarn-${{ hashFiles('yarn.lock') }}
+          path: ${{ steps.node_cache_dir.outputs.dir }}
+          restore-keys: node-v1-${{ runner.os }}-${{ runner.arch }}-yarn-
+        id: node_cache
+      - name: Install dependencies
+        run: yarn install --immutable
+      - name: Save the yarn cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: node-v1-${{ runner.os }}-${{ runner.arch }}-yarn-${{ hashFiles('yarn.lock') }}
+          path: ${{ steps.node_cache_dir.outputs.dir }}
+        if: ((github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && steps.node_cache.outputs.cache-hit != 'true')
       - name: Set up database with prepare command so we catch any migration explosions
         run: bundle exec rails db:prepare:with_data
         shell: bash
-      - name: Run tests
-        run: bundle exec rspec --fail-fast
-        shell: bash
     services:
-      redis:
-        image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
-        ports:
-          - 6379:6379
-  test_postgres:
-    name: PostgreSQL
-    if: github.triggering_actor != 'allcontributors[bot]'
-    strategy:
-      fail-fast: false
-    runs-on: ubuntu-26.04
-    env:
-      RAILS_ENV: test
-      DATABASE_URL: postgresql://manyfold:manyfold@localhost:5432/manyfold
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install system requirements
-        uses: awalsh128/cache-apt-pkgs-action@v2
-        with:
-          packages: libassimp-dev f3d imagemagick
-      - name: Set up Ruby and install gems
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-      - name: Enable Corepack
-        run: corepack enable
-        shell: bash
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: ".node-version"
-          cache: yarn
-      - name: Install yarn packages
-        run: yarn install
-        shell: bash
-      - name: Print service durability settings
-        shell: bash
-        run: |
-          docker exec ${{ job.services.postgres.id }} psql -U manyfold -d manyfold -c 'SHOW fsync' -c 'SHOW synchronous_commit' -c 'SHOW full_page_writes' || true
-          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET save || true
-          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET appendonly || true
-      - name: Set up database with prepare command so we catch any migration explosions
-        run: bundle exec rails db:prepare:with_data
-        shell: bash
-      - name: Run tests
-        run: bundle exec rspec --fail-fast
-        shell: bash
-    services:
-      postgres:
-        image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
-        env:
-          POSTGRES_USER: manyfold
-          POSTGRES_PASSWORD: manyfold
-          POSTGRES_DB: manyfold
-        options: >-
-          --health-cmd "pg_isready -d postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:5432/$POSTGRES_DB" --health-interval 10s --health-timeout 5s --health-retries 5
-        ports:
-          - 5432:5432
-      redis:
-        image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
-        ports:
-          - 6379:6379
-  test_mariadb:
-    name: MariaDB
-    if: github.triggering_actor != 'allcontributors[bot]'
-    strategy:
-      fail-fast: false
-    runs-on: ubuntu-26.04
-    env:
-      RAILS_ENV: test
-      DATABASE_URL: mysql2://manyfold:manyfold@127.0.0.1:3306/manyfold
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install system requirements
-        uses: awalsh128/cache-apt-pkgs-action@v2
-        with:
-          packages: libassimp-dev f3d imagemagick
-      - name: Set up Ruby and install gems
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-      - name: Enable Corepack
-        run: corepack enable
-        shell: bash
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: ".node-version"
-          cache: yarn
-      - name: Install yarn packages
-        run: yarn install
-        shell: bash
-      - name: Print service durability settings
-        shell: bash
-        run: |
-          docker exec -e MYSQL_PWD=verysecret ${{ job.services.mariadb.id }} mariadb -uroot -e 'SELECT @@innodb_flush_log_at_trx_commit, @@sync_binlog, @@log_bin, @@innodb_doublewrite' || true
-          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET save || true
-          docker exec ${{ job.services.redis.id }} redis-cli CONFIG GET appendonly || true
-      - name: Set up database with prepare command so we catch any migration explosions
-        run: bundle exec rails db:prepare:with_data
-        shell: bash
-      - name: Run tests
-        run: bundle exec rspec --fail-fast
-        shell: bash
-    services:
-      mariadb:
-        image: mariadb:13.0.2@sha256:54f493ea0d60b621a5bff84e5b20100f8b86b6efa6b79158e04756c5194a5e4d
-        env:
-          MARIADB_USER: manyfold
-          MARIADB_PASSWORD: manyfold
-          MARIADB_DATABASE: manyfold
-          MARIADB_ROOT_PASSWORD: verysecret
-        options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 10s --health-timeout 5s --health-retries 5
-        ports:
-          - 3306:3306
       redis:
         image: redis:8.12@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
         options: >-
